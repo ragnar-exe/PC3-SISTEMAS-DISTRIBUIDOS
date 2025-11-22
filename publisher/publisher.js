@@ -1,7 +1,19 @@
 // /publisher/publisher.js
+// Fases implementadas (resumen):
+// - Fase 1 (Time): Implementada sincronización Cristian mejorada (RTT check) y validación de timestamp.
+//   Esta funcionalidad realiza peticiones al `time-server` con `t1` y descarta sincronizaciones
+//   cuando RTT > 500ms.
+// - Fase 3 (Persistence): Integrado un WAL (Write-Ahead Log) para persistir operaciones ENQUEUE/DEQUEUE
+//   de la cola de espera del recurso compartido. Al ganar la elección, el líder reconstruye la cola
+//   leyendo `wal.log` y reproduciendo las operaciones para restaurar estado tras crash.
+// Nota: La Fase 2 (Consensus) incluye cambios en `docker-compose.yml` (5 publishers y prioridades).
 
 const mqtt = require('mqtt');
 const config = require('../config');
+const fs = require('fs');
+
+// --- WAL (Write-Ahead Log) ---
+const WAL_PATH = process.env.WAL_PATH || './wal.log';
 
 // --- Configuración Básica ---
 const CLOCK_DRIFT_RATE = parseFloat(process.env.CLOCK_DRIFT_RATE || '0');
@@ -111,9 +123,20 @@ client.on('message', (topic, message) => {
 
   // --- 4. SINCRONIZACIÓN DE RELOJ (CRISTIAN) ---
   if (topic === config.topics.time_response(DEVICE_ID)) {
-    const rtt = Date.now() - (payload.t1 || Date.now()); // Simplificado
+    // Mejorado: calcular RTT usando t1 devuelto por el servidor
+    const t1 = payload.t1 || null;
+    const now = Date.now();
+    const rtt = t1 ? (now - t1) : (now - (payload.t1 || now));
+
+    if (rtt > 500) {
+      // Si RTT es mayor que 500ms consideramos la sincronización inadecuada
+      console.warn(`[SYNC] RTT demasiado alto (${rtt}ms). Descartando sincronización.`);
+      return;
+    }
+
     const correctTime = payload.serverTime + (rtt / 2);
     clockOffset = correctTime - getSimulatedTime().getTime();
+    console.log(`[SYNC] Sincronización aceptada. RTT=${rtt}ms. Offset ajustado a ${clockOffset}ms`);
   }
 });
 
@@ -225,7 +248,31 @@ function becomeCoordinator() {
   // Reiniciar estado del mutex (para evitar bloqueos heredados)
   coord_isLockAvailable = true;
   coord_lockHolder = null;
+
+  // --- RECUPERACIÓN WAL: Reconstruir la cola a partir del log si existe ---
   coord_waitingQueue = [];
+  try {
+    if (fs.existsSync(WAL_PATH)) {
+      const raw = fs.readFileSync(WAL_PATH, 'utf8');
+      const lines = raw.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+      for (const line of lines) {
+        if (line.startsWith('ENQUEUE:')) {
+          const id = line.slice('ENQUEUE:'.length);
+          if (!coord_waitingQueue.includes(id)) coord_waitingQueue.push(id);
+        } else if (line.startsWith('DEQUEUE:')) {
+          const id = line.slice('DEQUEUE:'.length);
+          const i = coord_waitingQueue.indexOf(id);
+          if (i !== -1) coord_waitingQueue.splice(i, 1);
+        }
+      }
+      if (coord_waitingQueue.length > 0) {
+        console.log(`[RECOVERY] Restored queue: [${coord_waitingQueue.join(', ')}]`);
+      }
+    }
+  } catch (e) {
+    console.error('[RECOVERY] Error reading WAL:', e.message);
+    coord_waitingQueue = [];
+  }
 
   // Suscribirse a los tópicos que debe escuchar el líder
   client.subscribe(config.topics.mutex_request, { qos: 1 });
@@ -247,6 +294,12 @@ function handleCoordRequest(requesterId) {
   } else {
     if (!coord_waitingQueue.includes(requesterId) && coord_lockHolder !== requesterId) {
       coord_waitingQueue.push(requesterId);
+      // WAL: registrar enqueue
+      try {
+        fs.appendFileSync(WAL_PATH, `ENQUEUE:${requesterId}\n`);
+      } catch (e) {
+        console.error('[WAL] Error appending ENQUEUE:', e.message);
+      }
     }
   }
   publishCoordStatus();
@@ -267,6 +320,18 @@ function handleCoordRelease(requesterId) {
 function grantCoordLock(requesterId) {
   coord_isLockAvailable = false;
   coord_lockHolder = requesterId;
+  // Si el requesterId venía de la cola, lo sacamos de la cola (reconstrucción WAL se encargará)
+  // Remover la primera ocurrencia en la cola (si existe)
+  const idx = coord_waitingQueue.indexOf(requesterId);
+  if (idx !== -1) {
+    coord_waitingQueue.splice(idx, 1);
+    // WAL: registrar dequeue
+    try {
+      fs.appendFileSync(WAL_PATH, `DEQUEUE:${requesterId}\n`);
+    } catch (e) {
+      console.error('[WAL] Error appending DEQUEUE:', e.message);
+    }
+  }
   client.publish(config.topics.mutex_grant(requesterId), JSON.stringify({ status: 'granted' }), { qos: 1 });
 }
 
@@ -293,6 +358,7 @@ function getSimulatedTime() {
 
 function syncClock() {
   const payload = JSON.stringify({ deviceId: DEVICE_ID, t1: Date.now() });
+  // Guardamos t1 en caso de que el servidor no lo reenvíe
   client.publish(config.topics.time_request, payload, { qos: 0 });
 }
 

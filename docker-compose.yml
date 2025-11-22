@@ -4,6 +4,10 @@
 # version: '3.8'
 
 services:
+  # Fase 0 / Fase 2 (Consensus): Escalado a 5 publishers con PRIORITIES únicas.
+  # - `publisher-1`..`publisher-5` añadidos con `PROCESS_PRIORITY` 10..50.
+  # - `lock-coordinator` temporalmente comentado para permitir que cualquiera sea líder.
+
   # --- Servicio para el Broker MQTT (Mosquitto) ---
   mqtt-broker:
     image: eclipse-mosquitto:2
@@ -44,19 +48,21 @@ services:
     restart: on-failure
 
   # --- Servicio del Coordinador de Bloqueo (Mutex) ---
-  lock-coordinator:
-    build: .
-    container_name: lock-coordinator
-    depends_on:
-      - mqtt-broker
-    command: "node lock-coordinator/lock-coordinator.js"
-    environment:
-      # ID de Proceso para Exclusión Mutua
-      - PROCESS_ID=2
-      # --- NUEVO: Configuración de Elección ---
-      - PROCESS_PRIORITY=10 # El ID más alto, es el líder
-      - ELECTION_PARTICIPANTS=10:lock-coordinator,6:publisher-2,5:publisher-1
-    restart: on-failure
+  # --- Servicio del Coordinador de Bloqueo (Mutex) ---
+  # Temporarily disabled so any sensor can be leader during the exercise
+  # lock-coordinator:
+  #   build: .
+  #   container_name: lock-coordinator
+  #   depends_on:
+  #     - mqtt-broker
+  #   command: "node lock-coordinator/lock-coordinator.js"
+  #   environment:
+  #     # ID de Proceso para Exclusión Mutua
+  #     - PROCESS_ID=2
+  #     # --- NUEVO: Configuración de Elección ---
+  #     - PROCESS_PRIORITY=10 # El ID más alto, es el líder
+  #     - ELECTION_PARTICIPANTS=10:lock-coordinator,6:publisher-2,5:publisher-1
+  #   restart: on-failure
 
   # --- Servicio para el Publicador (Sensor 1) ---
   publisher-1:
@@ -70,9 +76,10 @@ services:
       - DEVICE_ID=sensor-001
       - CLOCK_DRIFT_RATE=500
       - PROCESS_ID=0
-      # --- NUEVO: Configuración de Elección ---
-      - PROCESS_PRIORITY=5 # El ID más bajo
-      - ELECTION_PARTICIPANTS=10:lock-coordinator,6:publisher-2,5:publisher-1
+      # --- NUEVO: Variables de Elección requeridas por el reto ---
+      - PROCESS_PRIORITY=10
+      - ID=sensor-1
+      - ELECTION_PARTICIPANTS=sensor1:10,sensor-2:20,sensor-3:30,sensor-4:40,sensor-5:50
     restart: on-failure
 
   # --- Servicio para el Publicador (Sensor 2) ---
@@ -87,9 +94,62 @@ services:
       - DEVICE_ID=sensor-002
       - CLOCK_DRIFT_RATE=-500
       - PROCESS_ID=1
-      # --- NUEVO: Configuración de Elección ---
-      - PROCESS_PRIORITY=6 # ID intermedio
-      - ELECTION_PARTICIPANTS=10:lock-coordinator,6:publisher-2,5:publisher-1
+      # --- NUEVO: Variables de Elección requeridas por el reto ---
+      - PROCESS_PRIORITY=20
+      - ID=sensor-2
+      - ELECTION_PARTICIPANTS=sensor1:10,sensor-2:20,sensor-3:30,sensor-4:40,sensor-5:50
+    restart: on-failure
+
+  # --- Servicios añadidos: publisher-3 .. publisher-5 (sensores) ---
+  publisher-3:
+    build: .
+    container_name: publisher-3
+    depends_on:
+      - mqtt-broker
+      - time-server
+    command: "node publisher/publisher.js"
+    environment:
+      - DEVICE_ID=sensor-003
+      - CLOCK_DRIFT_RATE=0
+      - PROCESS_ID=2
+      # --- NUEVO: Variables de Elección requeridas por el reto ---
+      - PROCESS_PRIORITY=30
+      - ID=sensor-3
+      - ELECTION_PARTICIPANTS=sensor1:10,sensor-2:20,sensor-3:30,sensor-4:40,sensor-5:50
+    restart: on-failure
+
+  publisher-4:
+    build: .
+    container_name: publisher-4
+    depends_on:
+      - mqtt-broker
+      - time-server
+    command: "node publisher/publisher.js"
+    environment:
+      - DEVICE_ID=sensor-004
+      - CLOCK_DRIFT_RATE=250
+      - PROCESS_ID=3
+      # --- NUEVO: Variables de Elección requeridas por el reto ---
+      - PROCESS_PRIORITY=40
+      - ID=sensor-4
+      - ELECTION_PARTICIPANTS=sensor1:10,sensor-2:20,sensor-3:30,sensor-4:40,sensor-5:50
+    restart: on-failure
+
+  publisher-5:
+    build: .
+    container_name: publisher-5
+    depends_on:
+      - mqtt-broker
+      - time-server
+    command: "node publisher/publisher.js"
+    environment:
+      - DEVICE_ID=sensor-005
+      - CLOCK_DRIFT_RATE=-250
+      - PROCESS_ID=4
+      # --- NUEVO: Variables de Elección requeridas por el reto ---
+      - PROCESS_PRIORITY=50
+      - ID=sensor-5
+      - ELECTION_PARTICIPANTS=sensor1:10,sensor-2:20,sensor-3:30,sensor-4:40,sensor-5:50
     restart: on-failure
 
   # --- Servicio para el Suscriptor de Persistencia ---

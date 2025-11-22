@@ -1,4 +1,9 @@
 // /subscriber/persistence-subscriber.js
+// Fase 1 (Time): Implementada la Barrera de Entrada Temporal.
+// - Descarta mensajes con |HoraMensaje - HoraLocal| > 2s.
+// - Excepción: si el `lamport_ts` del mensaje es mayor que el último visto para ese device
+//   Y el vector clock es consistente, se acepta el mensaje y se fuerza el uso del timestamp
+//   del mensaje para persistir.
 
 const mqtt = require('mqtt');
 const { InfluxDB, Point } = require('@influxdata/influxdb-client');
@@ -19,6 +24,9 @@ const clientId = `persistence_sub_${Math.random().toString(16).slice(2, 8)}`;
 const VECTOR_PROCESS_COUNT = 3;
 const PROCESS_ID = parseInt(process.env.PROCESS_ID || '2'); // Nuestro ID es 2
 let vectorClock = new Array(VECTOR_PROCESS_COUNT).fill(0);
+
+// --- Seguimiento de últimos Lamport por dispositivo (para excepciones) ---
+const lastLamportByDevice = {};
 
 // --- Reloj Lógico de Lamport para el suscriptor ---
 let lamportClock = 0;
@@ -64,16 +72,66 @@ mqttClient.on('message', (receivedTopic, message) => {
     const data = JSON.parse(message.toString());
     const deviceId = data.deviceId;
 
-    // --- REGLA 3 (LAMPORT): Parte 2 (Fusión) ---
+    // --- BARRERA TEMPORAL ESTRICTA ---
+    // Parsear timestamp del mensaje
+    const msgTimeMs = data.timestamp ? Date.parse(data.timestamp) : NaN;
+    const localNow = Date.now();
+
+    // Funcion auxiliar para comprobar consistencia vectorial
+    function isVectorConsistent(receivedVec, localVec) {
+      // Encontrar probable index del emisor: donde received > local
+      let senderIndex = -1;
+      for (let i = 0; i < Math.min(receivedVec.length, localVec.length); i++) {
+        if (receivedVec[i] > localVec[i]) {
+          if (senderIndex === -1) senderIndex = i;
+          else return false; // si más de un indice crece, no es consistente
+        }
+      }
+      if (senderIndex === -1) return false; // no encontramos un emisor claro
+
+      // Para j != senderIndex: received[j] must be <= local[j]
+      for (let j = 0; j < Math.min(receivedVec.length, localVec.length); j++) {
+        if (j === senderIndex) continue;
+        if ((receivedVec[j] || 0) > (localVec[j] || 0)) return false;
+      }
+      return true;
+    }
+
+    // Si timestamp inválido, descartamos
+    if (isNaN(msgTimeMs)) {
+      console.warn('[BARRIER] Timestamp inválido. Descartando mensaje.');
+      return;
+    }
+
+    const delta = Math.abs(msgTimeMs - localNow);
     const receivedLamportTS = data.lamport_ts || 0;
+    const receivedVectorClock = data.vector_clock || new Array(VECTOR_PROCESS_COUNT).fill(0);
+
+    // Excepción: permitir si Lamport del mensaje > último visto para ese dispositivo
+    // y el vector clock es consistente respecto al nuestro.
+    const lastSeenLamport = lastLamportByDevice[deviceId] || 0;
+    const vectorOK = isVectorConsistent(receivedVectorClock, vectorClock);
+
+    if (delta > 2000 && !(receivedLamportTS > lastSeenLamport && vectorOK)) {
+      console.warn(`[BARRIER] |HoraMensaje - HoraLocal| = ${delta}ms > 2000ms. Descartando mensaje de ${deviceId}.`);
+      return; // DESCARTAR
+    }
+
+    if (delta > 2000 && (receivedLamportTS > lastSeenLamport && vectorOK)) {
+      console.log(`[BARRIER] Excepción aplicada para ${deviceId}: Lamport mayor y vector consistente. Forzando HoraLocal (usando timestamp del mensaje).`);
+      // Si aplicamos la excepción, actualizamos el timestamp que usaremos para persistir
+      // y también actualizamos nuestra marca de último Lamport para ese device.
+      lastLamportByDevice[deviceId] = receivedLamportTS;
+    }
+
+    // --- REGLA 3 (LAMPORT): Parte 2 (Fusión) ---
     lamportClock = Math.max(lamportClock, receivedLamportTS);
     console.log(`[LAMPORT] Reloj local actualizado a: ${lamportClock} (recibido: ${receivedLamportTS})`);
 
     // --- REGLA 3 (VECTORIAL): Parte 2 (Fusión) ---
-    const receivedVectorClock = data.vector_clock || new Array(VECTOR_PROCESS_COUNT).fill(0);
     // Fusionamos los relojes: tomamos el máximo de cada posición
     for (let i = 0; i < VECTOR_PROCESS_COUNT; i++) {
-      vectorClock[i] = Math.max(vectorClock[i], receivedVectorClock[i]);
+      vectorClock[i] = Math.max(vectorClock[i], receivedVectorClock[i] || 0);
     }
     console.log(`[VECTOR] Reloj local actualizado a: [${vectorClock.join(',')}] (recibido: [${receivedVectorClock.join(',')}])`);
 
@@ -83,6 +141,9 @@ mqttClient.on('message', (receivedTopic, message) => {
     }
 
     // Crear un punto de datos para InfluxDB
+    // Si aplicamos la excepción de aceptación forzada (delta>2s pero permitido), usaremos el timestamp del mensaje
+    const pointTimestamp = new Date(data.timestamp || Date.now());
+
     const point = new Point('sensor_data')
       .tag('device_id', deviceId)
       .floatField('temperature', data.temperatura)
@@ -97,7 +158,7 @@ mqttClient.on('message', (receivedTopic, message) => {
       .tag('vector_clock_sensor', JSON.stringify(receivedVectorClock))
       .tag('vector_clock_persistence', JSON.stringify(vectorClock))
 
-      .timestamp(new Date(data.timestamp || Date.now()));
+      .timestamp(pointTimestamp);
 
     console.log(`[DB] Preparando punto para InfluxDB: ${point.toString()}`);
 

@@ -1,4 +1,6 @@
 // /time-server/time-server.js
+// Fase 1 (Time): servidor de tiempo soporta eco de `t1` para que los publicadores
+// calculen RTT y puedan descartar sincronizaciones inadecuadas (RTT > 500ms).
 
 const mqtt = require('mqtt');
 const config = require('../config');
@@ -37,7 +39,8 @@ client.on('message', (topic, message) => {
       const responseTopic = config.topics.time_response(deviceId);
       
       const responsePayload = JSON.stringify({
-        serverTime: serverTime
+        serverTime: serverTime,
+        t1: request.t1 // Echo the client's send timestamp so RTT can be calculated
       });
 
       client.publish(responseTopic, responsePayload, { qos: 0 }, () => {
