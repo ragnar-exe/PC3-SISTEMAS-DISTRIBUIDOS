@@ -114,6 +114,8 @@ mqttClient.on('message', (receivedTopic, message) => {
 
     if (delta > 2000 && !(receivedLamportTS > lastSeenLamport && vectorOK)) {
       console.warn(`[BARRIER] |HoraMensaje - HoraLocal| = ${delta}ms > 2000ms. Descartando mensaje de ${deviceId}.`);
+      // Mensaje específico requerido por el script de caos
+      console.warn('Rejected future packet');
       return; // DESCARTAR
     }
 
