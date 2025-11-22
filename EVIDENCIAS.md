@@ -70,8 +70,3 @@ docker logs mqtt-simulador-publisher-5 --tail 200 | Select-String -Pattern "WAL"
 
 Cuando captures las líneas que muestran la restauración del estado, pégalas en la sección "Log Capturado" anterior.
 
----
-
-### Notas finales
-- Añadí en el código mensajes específicos para facilitar la verificación automática: `Rejected future packet`, `Ascendido a Lider`, `Stepping down`, y tags WAL (`ENQUEUE/DEQUEUE`, `WAL Replayed`, `RECOVERY`).
-- Si prefieres, puedo ejecutar los pasos de prueba (poblar cola, reiniciar líder) desde aquí y completar `EVIDENCIAS.md` con las líneas reales; necesito confirmación para ejecutar los comandos `docker exec`/`docker restart` en tu entorno.

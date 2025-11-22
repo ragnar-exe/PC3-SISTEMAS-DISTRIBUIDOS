@@ -7,7 +7,7 @@ const config = require('../config');
 const MY_PRIORITY = parseInt(process.env.PROCESS_PRIORITY || '10');
 const DEVICE_ID = 'lock-coordinator'; // ID fijo para este servicio
 
-// --- Estado del Recurso Compartido ---
+// --- Estado del Recurso Compartido --- 
 let isLockAvailable = true;
 let lockHolder = null;
 const waitingQueue = [];
