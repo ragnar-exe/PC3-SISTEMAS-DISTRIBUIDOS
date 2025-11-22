@@ -273,8 +273,12 @@ function becomeCoordinator() {
           if (i !== -1) coord_waitingQueue.splice(i, 1);
         }
       }
+      // Log summary of replay for chaos validation
+      console.log(`[WAL] Replayed ${lines.length} entries`);
       if (coord_waitingQueue.length > 0) {
         console.log(`[RECOVERY] Restored queue: [${coord_waitingQueue.join(', ')}]`);
+      } else {
+        console.log('[WAL] Replayed log but queue is empty after replay');
       }
     }
   } catch (e) {
@@ -305,6 +309,7 @@ function handleCoordRequest(requesterId) {
       // WAL: registrar enqueue
       try {
         fs.appendFileSync(WAL_PATH, `ENQUEUE:${requesterId}\n`);
+        console.log(`[WAL] ENQUEUE:${requesterId}`);
       } catch (e) {
         console.error('[WAL] Error appending ENQUEUE:', e.message);
       }
@@ -336,6 +341,7 @@ function grantCoordLock(requesterId) {
     // WAL: registrar dequeue
     try {
       fs.appendFileSync(WAL_PATH, `DEQUEUE:${requesterId}\n`);
+      console.log(`[WAL] DEQUEUE:${requesterId}`);
     } catch (e) {
       console.error('[WAL] Error appending DEQUEUE:', e.message);
     }
