@@ -7,6 +7,11 @@ services:
   # Fase 0 / Fase 2 (Consensus): Escalado a 5 publishers con PRIORITIES únicas.
   # - `publisher-1`..`publisher-5` añadidos con `PROCESS_PRIORITY` 10..50.
   # - `lock-coordinator` temporalmente comentado para permitir que cualquiera sea líder.
+  # Fase 2 (Consensus - nota):
+  # - Implementación base para quorum 3/5 y lease no incluido en código aún.
+  # - Esta sección documenta que la topología y variables de prioridad están
+  #   preparadas para ensayar quorum y lease (se deben implementar en la lógica
+  #   del coordinator si se añade posteriormente).
 
   # --- Servicio para el Broker MQTT (Mosquitto) ---
   mqtt-broker:

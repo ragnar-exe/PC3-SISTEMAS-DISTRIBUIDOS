@@ -14,6 +14,10 @@ const fs = require('fs');
 
 // --- WAL (Write-Ahead Log) ---
 const WAL_PATH = process.env.WAL_PATH || './wal.log';
+// Fase 3 (Persistence - nota):
+// - WAL implementado: registra ENQUEUE/DEQUEUE en `wal.log` para permitir
+//   recuperación tras crash. Se recomienda montar `./wal.log` en un volumen
+//   persistente en `docker-compose.yml` para que sobreviva a reinicios del contenedor.
 
 // --- Configuración Básica ---
 const CLOCK_DRIFT_RATE = parseFloat(process.env.CLOCK_DRIFT_RATE || '0');
