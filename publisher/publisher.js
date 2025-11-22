@@ -228,10 +228,13 @@ function handleElectionMessages(topic, payload) {
     if (payload.priority === MY_PRIORITY) {
       becomeCoordinator();
     } else {
-      isCoordinator = false;
-      // Dejar de escuchar peticiones de mutex si antes era coordinador
-      client.unsubscribe(config.topics.mutex_request);
-      client.unsubscribe(config.topics.mutex_release);
+        if (isCoordinator) {
+          console.log('Stepping down');
+        }
+        isCoordinator = false;
+        // Dejar de escuchar peticiones de mutex si antes era coordinador
+        client.unsubscribe(config.topics.mutex_request);
+        client.unsubscribe(config.topics.mutex_release);
     }
   }
 }
@@ -240,6 +243,7 @@ function declareVictory() {
   console.log(`[BULLY] ¡Nadie superior respondió! ME DECLARO COORDINADOR.`);
   const msg = JSON.stringify({ type: 'VICTORY', coordinatorId: DEVICE_ID, priority: MY_PRIORITY });
   client.publish(config.topics.election.coordinator, msg, { retain: true });
+  console.log('Ascendido a Lider');
   becomeCoordinator();
 }
 
